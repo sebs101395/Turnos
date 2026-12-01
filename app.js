@@ -134,11 +134,11 @@ function renderCalendar() {
   ${ui.brush ? `<p class="hint">${ui.brush === 'erase' ? 'Toca un día para borrar sus turnos.' : 'Toca los días para poner o quitar este turno.'} <button class="link" data-brush="${ui.brush}">Terminar</button></p>` : ''}
   <div class="grid head">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x, i) => `<div class="${i === 6 ? 'fest' : ''}">${x}</div>`).join('')}</div>
   <div class="grid">${cells}</div>
-  ${hols.length ? `<p class="small muted holi">Festivos: ${hols.map((h) => `${+h.slice(8)} ${esc(holidayName(h))}`).join(' · ')}</p>` : ''}
+  ${hols.length ? `<ul class="small muted holi">${hols.map((h) => `<li><b>${+h.slice(8)}</b> ${DAYS[weekday(h)]} · ${esc(holidayName(h))}</li>`).join('')}</ul>` : ''}
   <button class="card quick" data-go="sum">
     <div><span class="muted small">Turnos</span><b>${r.shiftsCount}</b></div>
     <div><span class="muted small">Horas</span><b>${fmtH(r.hours)}</b></div>
-    <div><span class="muted small">Neto estimado</span><b>${fmt$(r.neto)}</b></div>
+    <div><span class="muted small">${data.settings.tipo === 'laboral' ? 'Devengado' : 'Honorarios'}</span><b>${fmt$(r.devengado)}</b></div>
   </button>`;
 }
 

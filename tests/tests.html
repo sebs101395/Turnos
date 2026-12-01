@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Pruebas de cálculo</title></head>
+<body><pre id="out">ejecutando…</pre>
+<script type="module">
+import { holidays, calcMonth } from '../calc.js';
+const out = [];
+let fail = 0;
+const eq = (name, got, exp, tol = 0.5) => {
+  const ok = typeof exp === 'number' ? Math.abs(got - exp) <= tol : got === exp;
+  if (!ok) fail++;
+  out.push(`${ok ? 'OK  ' : 'FALLA'} ${name}: ${got}${ok ? '' : ' (esperado ' + exp + ')'}`);
+};
+
+// Festivos 2026
+const h = holidays(2026);
+for (const d of ['2026-01-01', '2026-01-12', '2026-03-23', '2026-04-02', '2026-04-03', '2026-05-01', '2026-05-18',
+  '2026-06-08', '2026-06-15', '2026-06-29', '2026-07-20', '2026-08-07', '2026-08-17', '2026-10-12', '2026-11-02',
+  '2026-11-16', '2026-12-08', '2026-12-25']) eq(`festivo ${d}`, h.has(d), true);
+eq('cantidad festivos 2026', h.size, 18, 0);
+
+const base = { tipo: 'laboral', pago: 'mensual', salario: 1750905, valorHora: 0, smmlv: 1750905, auxValor: 249095,
+  auxTransporte: true, extras: true, horasMes: 0, recargosOPS: false, arlPaga: 'yo', arlClase: 3, ccf: 0 };
+
+// Noche en festivo (lunes 2 nov 2026): 19-24 festiva nocturna, 0-6 nocturna, 6-7 diurna
+let r = calcMonth([{ date: '2026-11-02', start: '19:00', end: '07:00' }], base, 2026, 11);
+eq('noche festiva: horas', r.hours, 12);
+eq('noche festiva: dom/fest nocturna', r.cats.ordNF, 5);
+eq('noche festiva: nocturna', r.cats.ordN, 6);
+eq('noche festiva: diurna', r.cats.ordD, 1);
+eq('jornada nov-2026', r.capHours, 210);
+const vh = 1750905 / 210;
+eq('recargo dom/fest nocturno (35%+90%)', r.lines.find((l) => l.key === 'ordNF').amount, 5 * vh * 1.25, 1);
+eq('recargo nocturno', r.lines.find((l) => l.key === 'ordN').amount, 6 * vh * 0.35, 1);
+eq('aux transporte', r.aux, 249095);
+eq('salud 4% redondeada', r.aportes[0].amount, Math.ceil(r.bruto * 0.04 / 100) * 100, 0);
+
+// Domingo antes de julio-2026: recargo 80%; nocturno desde las 9 p. m. antes del 25-dic-2025
+r = calcMonth([{ date: '2026-03-01', start: '07:00', end: '13:00' }], base, 2026, 3);
+eq('domingo mar-2026 80%', r.lines.find((l) => l.key === 'ordDF').amount, 6 * (1750905 / 220) * 0.8, 1);
+r = calcMonth([{ date: '2025-11-04', start: '13:00', end: '22:00' }], base, 2025, 11);
+eq('nov-2025 nocturno desde 21h', r.cats.ordN, 1);
+
+// Horas extra: 20 turnos de 12 h de lunes a viernes en nov-2026 (240 h, tope 210)
+const sh = [];
+for (let d = 3; d <= 30; d++) {
+  const ds = `2026-11-${String(d).padStart(2, '0')}`;
+  const w = new Date(Date.UTC(2026, 10, d)).getUTCDay();
+  if (w >= 1 && w <= 5 && sh.length < 20) sh.push({ date: ds, start: '07:00', end: '19:00' });
+}
+r = calcMonth(sh, base, 2026, 11);
+eq('extras: horas totales', r.hours, sh.length * 12);
+eq('extras diurnas', r.cats.extD, sh.length * 12 - 210);
+
+// Prestación de servicios por hora: 10 turnos de día x 12 h (sin domingos), 20.000/h
+const ops = { ...base, tipo: 'prestacion', pago: 'hora', valorHora: 20000 };
+r = calcMonth(sh.slice(0, 10), ops, 2026, 11);
+eq('OPS bruto', r.bruto, 120 * 20000);
+eq('OPS IBC al mínimo', r.ibc, 1750905);
+eq('OPS salud 12,5%', r.aportes[0].amount, 218900, 0);
+eq('OPS pensión 16%', r.aportes[1].amount, 280200, 0);
+eq('OPS ARL III', r.aportes[2].amount, 42700, 0);
+eq('OPS sin auxilio', r.aux, 0);
+
+// OPS con ingresos altos: FSP
+r = calcMonth(sh, { ...ops, valorHora: 80000 }, 2026, 11);
+eq('OPS IBC 40%', r.ibc, 240 * 80000 * 0.4);
+eq('OPS con FSP 1%', r.aportes.some((a) => a.label.startsWith('Fondo')), true);
+
+out.unshift(fail ? `RESULTADO: ${fail} FALLAS` : 'RESULTADO: TODO OK');
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

@@ -1,0 +1,478 @@
+// app.js — Interfaz de "Mis Turnos". Datos guardados en el dispositivo (localStorage).
+import {
+  pad, ymd, addDays, weekday, shiftMinutes, holidayName, isDomFest, calcMonth, CATS, CAT_LABEL, ARL,
+} from './calc.js';
+
+const KEY = 'mis-turnos-v1';
+
+const DEFAULT_TYPES = [
+  { id: 'M', name: 'Mañana', abbr: 'M', start: '07:00', end: '13:00', color: '#e0a100' },
+  { id: 'T', name: 'Tarde', abbr: 'T', start: '13:00', end: '19:00', color: '#e2662f' },
+  { id: 'D', name: 'Día corrido', abbr: 'D', start: '07:00', end: '19:00', color: '#1f8a70' },
+  { id: 'N', name: 'Noche', abbr: 'N', start: '19:00', end: '07:00', color: '#4b4fc4' },
+];
+
+const DEFAULT_SETTINGS = {
+  tipo: 'laboral', // 'laboral' | 'prestacion'
+  pago: 'mensual', // 'mensual' | 'hora'
+  salario: 1750905,
+  valorHora: 12000,
+  smmlv: 1750905, // Decreto 1469 de 2025 (2026)
+  auxValor: 249095, // Decreto 1470 de 2025 (2026)
+  auxTransporte: true,
+  extras: true,
+  horasMes: 0, // 0 = automático según la ley
+  recargosOPS: false,
+  arlPaga: 'yo',
+  arlClase: 3,
+  ccf: 0,
+};
+
+// ---------- Estado ----------
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && d.shifts) {
+      return { settings: { ...DEFAULT_SETTINGS, ...d.settings }, types: d.types?.length ? d.types : DEFAULT_TYPES, shifts: d.shifts, notes: d.notes || {} };
+    }
+  } catch {}
+  return { settings: { ...DEFAULT_SETTINGS }, types: structuredClone(DEFAULT_TYPES), shifts: [], notes: {} };
+}
+let data = load();
+const save = () => localStorage.setItem(KEY, JSON.stringify(data));
+
+const today = new Date();
+const todayStr = ymd(today.getFullYear(), today.getMonth() + 1, today.getDate());
+const ui = { view: ['cal', 'sum', 'set'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'cal', y: today.getFullYear(), m: today.getMonth() + 1, brush: null, openDay: null };
+
+// ---------- Utilidades ----------
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+const fmt$ = (n) => money.format(Math.round(n));
+const fmtH = (h) => `${(+h.toFixed(2)).toLocaleString('es-CO')} h`;
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const uid = () => Math.random().toString(36).slice(2, 10);
+const typeOf = (sh) => data.types.find((t) => t.id === sh.typeId) || { abbr: 'P', name: 'Personalizado', color: '#7a8691' };
+const shiftsOn = (d) => data.shifts.filter((s) => s.date === d).sort((a, b) => a.start.localeCompare(b.start));
+const monthLabel = () => `${MONTHS[ui.m - 1]} ${ui.y}`;
+const dayLabel = (d) => {
+  const [y, m, dd] = d.split('-').map(Number);
+  return `${DAYS[weekday(d)]} ${dd} de ${MONTHS[m - 1]}`;
+};
+
+function addShift(date, start, end, typeId) {
+  data.shifts.push({ id: uid(), date, start, end, typeId });
+  save();
+}
+function removeShift(id) {
+  data.shifts = data.shifts.filter((s) => s.id !== id);
+  save();
+}
+function overlaps(date, start, end, ignoreId) {
+  const a0 = toAbs(date, start), a1 = a0 + shiftMinutes(start, end);
+  return data.shifts.some((s) => {
+    if (s.id === ignoreId) return false;
+    const b0 = toAbs(s.date, s.start), b1 = b0 + shiftMinutes(s.start, s.end);
+    return a0 < b1 && b0 < a1;
+  });
+}
+function toAbs(date, hhmm) {
+  const [y, m, d] = date.split('-').map(Number);
+  const [h, mi] = hhmm.split(':').map(Number);
+  return Date.UTC(y, m - 1, d) / 60000 + h * 60 + mi;
+}
+
+// ---------- Render ----------
+function render() {
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === ui.view));
+  const main = $('#main');
+  if (ui.view === 'cal') main.innerHTML = renderCalendar();
+  else if (ui.view === 'sum') main.innerHTML = renderSummary();
+  else main.innerHTML = renderSettings();
+  main.scrollTop = 0;
+}
+
+function monthNav() {
+  return `<div class="monthnav">
+    <button class="icon" data-act="prev" aria-label="Mes anterior">‹</button>
+    <h2>${monthLabel()}</h2>
+    <button class="icon" data-act="next" aria-label="Mes siguiente">›</button>
+  </div>`;
+}
+
+function renderCalendar() {
+  const first = ymd(ui.y, ui.m, 1);
+  const lead = (weekday(first) + 6) % 7; // lunes primero
+  const daysInMonth = new Date(ui.y, ui.m, 0).getDate();
+  let cells = '';
+  for (let i = 0; i < lead; i++) cells += '<div class="cell empty"></div>';
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ds = ymd(ui.y, ui.m, d);
+    const hol = holidayName(ds);
+    const chips = shiftsOn(ds).map((s) => {
+      const t = typeOf(s);
+      return `<span class="chip" style="--c:${t.color}">${esc(t.abbr)}</span>`;
+    }).join('');
+    const cls = ['cell', isDomFest(ds) ? 'fest' : '', ds === todayStr ? 'today' : '', data.notes[ds] ? 'note' : ''].join(' ');
+    cells += `<button class="${cls}" data-day="${ds}" ${hol ? `title="${esc(hol)}"` : ''}>
+      <span class="num">${d}</span><span class="chips">${chips}</span></button>`;
+  }
+  const r = calcMonth(data.shifts, data.settings, ui.y, ui.m);
+  const hols = [...Array(daysInMonth)].map((_, i) => ymd(ui.y, ui.m, i + 1)).filter(holidayName);
+
+  const brushes = data.types.map((t) => `<button class="brush ${ui.brush === t.id ? 'on' : ''}" data-brush="${t.id}" style="--c:${t.color}">
+      <b>${esc(t.abbr)}</b> ${esc(t.name)}</button>`).join('');
+
+  return `${monthNav()}
+  <div class="brushbar">
+    <span class="muted small">Marcar rápido:</span>
+    ${brushes}
+    <button class="brush erase ${ui.brush === 'erase' ? 'on' : ''}" data-brush="erase">✕ Borrar</button>
+  </div>
+  ${ui.brush ? `<p class="hint">${ui.brush === 'erase' ? 'Toca un día para borrar sus turnos.' : 'Toca los días para poner o quitar este turno.'} <button class="link" data-brush="${ui.brush}">Terminar</button></p>` : ''}
+  <div class="grid head">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x, i) => `<div class="${i === 6 ? 'fest' : ''}">${x}</div>`).join('')}</div>
+  <div class="grid">${cells}</div>
+  ${hols.length ? `<p class="small muted holi">Festivos: ${hols.map((h) => `${+h.slice(8)} ${esc(holidayName(h))}`).join(' · ')}</p>` : ''}
+  <button class="card quick" data-go="sum">
+    <div><span class="muted small">Turnos</span><b>${r.shiftsCount}</b></div>
+    <div><span class="muted small">Horas</span><b>${fmtH(r.hours)}</b></div>
+    <div><span class="muted small">Neto estimado</span><b>${fmt$(r.neto)}</b></div>
+  </button>`;
+}
+
+function renderSummary() {
+  const st = data.settings;
+  const r = calcMonth(data.shifts, st, ui.y, ui.m);
+  const laboral = st.tipo === 'laboral';
+  const hoursRows = CATS.filter((c) => r.cats[c] > 0)
+    .map((c) => `<tr><td>${CAT_LABEL[c]}</td><td class="num">${fmtH(r.cats[c])}</td></tr>`).join('');
+  const lineRows = r.lines.map((l) => `<tr><td>${esc(l.label)}${l.hours != null ? `<span class="muted small"> · ${fmtH(l.hours)}</span>` : ''}</td><td class="num">${fmt$(l.amount)}</td></tr>`).join('');
+  const apRows = r.aportes.map((a) => `<tr><td>${esc(a.label)}</td><td class="num">−${fmt$(a.amount)}</td></tr>`).join('');
+  const domPct = Math.round(r.rules.dom * 100);
+
+  return `${monthNav()}
+  <div class="card hero">
+    <span class="muted small">Neto estimado del mes</span>
+    <div class="big">${fmt$(r.neto)}</div>
+    <div class="row3">
+      <div><span class="muted small">Turnos</span><b>${r.shiftsCount}</b></div>
+      <div><span class="muted small">Horas</span><b>${fmtH(r.hours)}</b></div>
+      <div><span class="muted small">Valor hora</span><b>${fmt$(r.vh)}</b></div>
+    </div>
+  </div>
+
+  <section class="card">
+    <h3>Horas trabajadas</h3>
+    ${hoursRows ? `<table>${hoursRows}<tr class="total"><td>Total</td><td class="num">${fmtH(r.hours)}</td></tr></table>` : '<p class="muted">Aún no hay turnos registrados este mes.</p>'}
+    ${laboral && st.extras !== false ? `<p class="small muted">Las horas que pasan de ${fmtH(r.capHours)} en el mes cuentan como extra (jornada de ${r.rules.weekly} h semanales).</p>` : ''}
+  </section>
+
+  <section class="card">
+    <h3>${laboral ? 'Devengado' : 'Honorarios'}</h3>
+    <table>${lineRows}
+      ${r.aux ? `<tr><td>Auxilio de transporte</td><td class="num">${fmt$(r.aux)}</td></tr>` : ''}
+      <tr class="total"><td>Total</td><td class="num">${fmt$(r.devengado)}</td></tr>
+    </table>
+    ${laboral || st.recargosOPS ? `<p class="small muted">Recargos de este mes: nocturno 35 % (de 7 p. m. a 6 a. m.), dominical/festivo ${domPct} %.</p>` : ''}
+  </section>
+
+  <section class="card">
+    <h3>Seguridad social</h3>
+    ${r.aportes.length ? `<table>
+      <tr><td>IBC (ingreso base de cotización)${laboral ? '' : '<span class="muted small"> · 40 % de los ingresos</span>'}</td><td class="num">${fmt$(r.ibc)}</td></tr>
+      ${apRows}
+      <tr class="total"><td>Total aportes${laboral ? ' (descuento de nómina)' : ' (planilla PILA)'}</td><td class="num">−${fmt$(r.aportesTotal)}</td></tr>
+    </table>
+    ${r.notes.map((n) => `<p class="small warn">${esc(n)}</p>`).join('')}
+    ${laboral ? '' : '<p class="small muted">Como independiente, la planilla de este mes se paga mes vencido, en las fechas que te correspondan según los dos últimos dígitos de tu cédula.</p>'}`
+    : '<p class="muted">Sin ingresos este mes.</p>'}
+  </section>
+
+  <section class="card">
+    <h3>Exportar y compartir</h3>
+    <div class="btns">
+      <button class="btn" data-act="ics">📅 Calendario (.ics)</button>
+      <button class="btn" data-act="csv">📄 Planilla (.csv)</button>
+    </div>
+    <p class="small muted">El archivo .ics se puede importar en Google Calendar para compartir los turnos.</p>
+  </section>
+
+  <p class="small muted disclaimer">Cálculo de referencia; no reemplaza la liquidación oficial. No incluye retención en la fuente, prestaciones sociales ni descuentos propios de cada empleador.</p>`;
+}
+
+function renderSettings() {
+  const st = data.settings;
+  const sel = (v, x) => (v === x ? 'selected' : '');
+  const types = data.types.map((t, i) => `<div class="typerow" data-i="${i}">
+      <input type="color" value="${t.color}" data-tf="color" aria-label="Color">
+      <input value="${esc(t.abbr)}" data-tf="abbr" maxlength="2" class="abbr" aria-label="Sigla">
+      <input value="${esc(t.name)}" data-tf="name" aria-label="Nombre">
+      <input type="time" value="${t.start}" data-tf="start" aria-label="Inicio">
+      <input type="time" value="${t.end}" data-tf="end" aria-label="Fin">
+      <button class="icon danger" data-deltype="${i}" aria-label="Eliminar">✕</button>
+    </div>`).join('');
+
+  return `<h2 class="pagetitle">Ajustes</h2>
+  <section class="card form">
+    <h3>Vinculación y pago</h3>
+    <label>Tipo de vinculación
+      <select data-s="tipo">
+        <option value="laboral" ${sel(st.tipo, 'laboral')}>Contrato laboral (empleada)</option>
+        <option value="prestacion" ${sel(st.tipo, 'prestacion')}>Prestación de servicios (OPS / independiente)</option>
+      </select></label>
+    <label>Forma de pago
+      <select data-s="pago">
+        <option value="mensual" ${sel(st.pago, 'mensual')}>${st.tipo === 'laboral' ? 'Salario' : 'Honorarios'} mensual fijo</option>
+        <option value="hora" ${sel(st.pago, 'hora')}>Por hora trabajada</option>
+      </select></label>
+    ${st.pago === 'mensual'
+      ? `<label>${st.tipo === 'laboral' ? 'Salario básico mensual' : 'Honorarios mensuales'}<input type="number" inputmode="numeric" data-s="salario" value="${st.salario}"></label>`
+      : `<label>Valor de la hora<input type="number" inputmode="numeric" data-s="valorHora" value="${st.valorHora}"></label>`}
+    ${st.tipo === 'laboral' ? `
+      <label class="check"><input type="checkbox" data-s="extras" ${st.extras !== false ? 'checked' : ''}> Calcular horas extra cuando se pase de la jornada del mes</label>
+      <label class="check"><input type="checkbox" data-s="auxTransporte" ${st.auxTransporte ? 'checked' : ''}> Auxilio de transporte (si gana hasta 2 SMMLV)</label>`
+    : `
+      <label class="check"><input type="checkbox" data-s="recargosOPS" ${st.recargosOPS ? 'checked' : ''}> El contrato reconoce recargos nocturnos y dominicales</label>
+      <label>ARL
+        <select data-s="arlPaga">
+          <option value="yo" ${sel(st.arlPaga, 'yo')}>La pago yo</option>
+          <option value="contratante" ${sel(st.arlPaga, 'contratante')}>La paga el contratante</option>
+        </select></label>
+      ${st.arlPaga === 'yo' ? `<label>Clase de riesgo ARL
+        <select data-s="arlClase">${[1, 2, 3, 4, 5].map((c) => `<option value="${c}" ${+st.arlClase === c ? 'selected' : ''}>Riesgo ${c} — ${(ARL[c] * 100).toFixed(3).replace('.', ',')} %</option>`).join('')}</select></label>` : ''}
+      <label>Caja de compensación (opcional)
+        <select data-s="ccf">
+          <option value="0" ${+st.ccf === 0 ? 'selected' : ''}>No aporto</option>
+          <option value="0.006" ${+st.ccf === 0.006 ? 'selected' : ''}>0,6 %</option>
+          <option value="0.02" ${+st.ccf === 0.02 ? 'selected' : ''}>2 %</option>
+        </select></label>`}
+  </section>
+
+  <section class="card form">
+    <h3>Tipos de turno</h3>
+    <p class="small muted">Si la hora de fin es menor que la de inicio, el turno termina al día siguiente.</p>
+    <div class="types">${types}</div>
+    <button class="btn" data-act="addtype">+ Agregar tipo de turno</button>
+  </section>
+
+  <section class="card form">
+    <h3>Valores legales</h3>
+    <label>Salario mínimo (SMMLV)<input type="number" inputmode="numeric" data-s="smmlv" value="${st.smmlv}"></label>
+    ${st.tipo === 'laboral' ? `<label>Auxilio de transporte<input type="number" inputmode="numeric" data-s="auxValor" value="${st.auxValor}"></label>` : ''}
+    <label>Horas ordinarias al mes <span class="muted small">(0 = automático según la jornada legal)</span><input type="number" inputmode="decimal" data-s="horasMes" value="${st.horasMes}"></label>
+    <p class="small muted">Valores de 2026. Los recargos (nocturno desde las 7 p. m., dominical del 80 → 90 → 100 %) y la jornada máxima (46 → 44 → 42 h) se aplican automáticamente según la fecha de cada turno.</p>
+  </section>
+
+  <section class="card form">
+    <h3>Copia de seguridad</h3>
+    <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta una copia para pasarlos a otro celular.</p>
+    <div class="btns">
+      <button class="btn" data-act="backup">⬇ Exportar copia</button>
+      <button class="btn" data-act="restore">⬆ Importar copia</button>
+    </div>
+    <input type="file" id="restoreFile" accept="application/json,.json" hidden>
+    <button class="btn danger" data-act="wipe">Borrar todos los datos</button>
+  </section>`;
+}
+
+// ---------- Hoja del día ----------
+function openDay(d) {
+  ui.openDay = d;
+  const dlg = $('#day');
+  const hol = holidayName(d);
+  const list = shiftsOn(d).map((s) => {
+    const t = typeOf(s);
+    const cruza = shiftMinutes(s.start, s.end) + (+s.start.slice(0, 2) * 60 + +s.start.slice(3)) > 1440;
+    return `<li><span class="chip" style="--c:${t.color}">${esc(t.abbr)}</span>
+      <span class="grow">${esc(t.name)}<br><span class="muted small">${s.start}–${s.end}${cruza ? ' (+1 día)' : ''} · ${fmtH(shiftMinutes(s.start, s.end) / 60)}</span></span>
+      <button class="icon danger" data-del="${s.id}" aria-label="Quitar">✕</button></li>`;
+  }).join('');
+  $('#dayBody').innerHTML = `
+    <header class="dayhead">
+      <div><h3>${dayLabel(d)}</h3>${hol ? `<span class="badge">Festivo: ${esc(hol)}</span>` : weekday(d) === 0 ? '<span class="badge">Domingo</span>' : ''}</div>
+      <button class="icon" data-act="close" aria-label="Cerrar">✕</button>
+    </header>
+    ${list ? `<ul class="shiftlist">${list}</ul>` : '<p class="muted">Sin turnos este día.</p>'}
+    <h4>Agregar turno</h4>
+    <div class="addgrid">${data.types.map((t) => `<button class="add" data-add="${t.id}" style="--c:${t.color}"><b>${esc(t.abbr)}</b><span>${esc(t.name)}</span><small>${t.start}–${t.end}</small></button>`).join('')}</div>
+    <details class="custom"><summary>Horario personalizado</summary>
+      <div class="row"><input type="time" id="cStart" value="07:00"><span>a</span><input type="time" id="cEnd" value="19:00"><button class="btn" data-act="addcustom">Agregar</button></div>
+    </details>
+    <label class="notelabel">Nota del día<textarea id="dayNote" rows="2" placeholder="Ej.: cambio de turno con Ana, reemplazo…">${esc(data.notes[d] || '')}</textarea></label>
+    <p id="dayMsg" class="small warn"></p>`;
+  if (!dlg.open) dlg.showModal();
+}
+function refreshDay() {
+  if (ui.openDay) openDay(ui.openDay);
+  render();
+}
+function tryAdd(d, start, end, typeId) {
+  if (overlaps(d, start, end)) {
+    const msg = $('#dayMsg');
+    if (msg) msg.textContent = 'Ese horario se cruza con otro turno ya registrado.';
+    else toast('Ese turno se cruza con otro ya registrado');
+    return false;
+  }
+  addShift(d, start, end, typeId);
+  return true;
+}
+
+// ---------- Archivos ----------
+function download(name, mime, text) {
+  const blob = new Blob([text], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+const monthShifts = () => data.shifts.filter((s) => s.date.startsWith(`${ui.y}-${pad(ui.m)}`)).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+
+function exportCSV() {
+  const rows = [['Fecha', 'Día', 'Turno', 'Inicio', 'Fin', 'Horas', 'Festivo', 'Nota']];
+  for (const s of monthShifts()) {
+    rows.push([s.date, DAYS[weekday(s.date)], typeOf(s).name, s.start, s.end, String(shiftMinutes(s.start, s.end) / 60).replace('.', ','), holidayName(s.date) || '', data.notes[s.date] || '']);
+  }
+  const csv = '﻿' + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  download(`turnos-${ui.y}-${pad(ui.m)}.csv`, 'text/csv;charset=utf-8', csv);
+}
+function exportICS() {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const dt = (d, t) => d.replace(/-/g, '') + 'T' + t.replace(':', '') + '00';
+  const ev = monthShifts().map((s) => {
+    const endDate = shiftMinutes(s.start, s.end) + (+s.start.slice(0, 2) * 60 + +s.start.slice(3)) > 1440 ? addDays(s.date, 1) : s.date;
+    return ['BEGIN:VEVENT', `UID:${s.id}@mis-turnos`, `DTSTAMP:${stamp}`,
+      `DTSTART;TZID=America/Bogota:${dt(s.date, s.start)}`, `DTEND;TZID=America/Bogota:${dt(endDate, s.end)}`,
+      `SUMMARY:Turno ${typeOf(s).name}`, 'END:VEVENT'].join('\r\n');
+  });
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mis Turnos//ES', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+  download(`turnos-${ui.y}-${pad(ui.m)}.ics`, 'text/calendar', ics);
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ---------- Eventos ----------
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const ds = b.dataset;
+
+  if (ds.view) { ui.view = ds.view; ui.brush = null; history.replaceState(null, '', '#' + ds.view); render(); return; }
+  if (ds.go) { ui.view = ds.go; history.replaceState(null, '', '#' + ds.go); render(); return; }
+  if (ds.brush) { ui.brush = ui.brush === ds.brush ? null : ds.brush; render(); return; }
+
+  if (ds.day) {
+    const d = ds.day;
+    if (ui.brush === 'erase') {
+      data.shifts = data.shifts.filter((s) => s.date !== d);
+      save(); render();
+    } else if (ui.brush) {
+      const existing = data.shifts.find((s) => s.date === d && s.typeId === ui.brush);
+      if (existing) removeShift(existing.id);
+      else {
+        const t = data.types.find((x) => x.id === ui.brush);
+        tryAdd(d, t.start, t.end, t.id);
+      }
+      render();
+    } else openDay(d);
+    return;
+  }
+  if (ds.add) {
+    const t = data.types.find((x) => x.id === ds.add);
+    if (tryAdd(ui.openDay, t.start, t.end, t.id)) refreshDay();
+    return;
+  }
+  if (ds.del) { removeShift(ds.del); refreshDay(); return; }
+  if (ds.deltype) {
+    const i = +ds.deltype;
+    if (confirm(`¿Eliminar el tipo "${data.types[i].name}"? Los turnos ya registrados se conservan.`)) {
+      data.types.splice(i, 1); save(); render();
+    }
+    return;
+  }
+
+  switch (ds.act) {
+    case 'prev': ui.m--; if (ui.m < 1) { ui.m = 12; ui.y--; } render(); break;
+    case 'next': ui.m++; if (ui.m > 12) { ui.m = 1; ui.y++; } render(); break;
+    case 'close': $('#day').close(); break;
+    case 'addcustom': {
+      const s = $('#cStart').value, en = $('#cEnd').value;
+      if (!s || !en || s === en) { $('#dayMsg').textContent = 'Revisa el horario.'; break; }
+      if (tryAdd(ui.openDay, s, en, 'custom')) refreshDay();
+      break;
+    }
+    case 'csv': exportCSV(); break;
+    case 'ics': exportICS(); break;
+    case 'addtype':
+      data.types.push({ id: uid(), name: 'Nuevo turno', abbr: 'X', start: '07:00', end: '13:00', color: '#8a5cc2' });
+      save(); render(); break;
+    case 'backup':
+      download(`mis-turnos-copia-${todayStr}.json`, 'application/json', JSON.stringify({ app: 'mis-turnos', version: 1, ...data }, null, 2));
+      break;
+    case 'restore': $('#restoreFile').click(); break;
+    case 'wipe':
+      if (confirm('¿Borrar todos los turnos, notas y ajustes de este dispositivo? No se puede deshacer.')) {
+        localStorage.removeItem(KEY); data = load(); render(); toast('Datos borrados');
+      }
+      break;
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  if (el.dataset.s) {
+    const k = el.dataset.s;
+    let v = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.type === 'number' || ['arlClase', 'ccf'].includes(k)) v = Number(v) || 0;
+    data.settings[k] = v;
+    save();
+    if (['tipo', 'pago', 'arlPaga'].includes(k)) render();
+    else toast('Guardado');
+    return;
+  }
+  if (el.dataset.tf) {
+    const i = +el.closest('.typerow').dataset.i;
+    data.types[i][el.dataset.tf] = el.value;
+    save();
+    toast('Guardado');
+    return;
+  }
+  if (el.id === 'restoreFile' && el.files[0]) {
+    try {
+      const d = JSON.parse(await el.files[0].text());
+      if (!Array.isArray(d.shifts)) throw new Error();
+      if (!confirm(`La copia tiene ${d.shifts.length} turnos. ¿Reemplazar los datos actuales?`)) return;
+      data = { settings: { ...DEFAULT_SETTINGS, ...d.settings }, types: d.types?.length ? d.types : DEFAULT_TYPES, shifts: d.shifts, notes: d.notes || {} };
+      save(); render(); toast('Copia importada');
+    } catch { alert('El archivo no es una copia válida de Mis Turnos.'); }
+    el.value = '';
+  }
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'dayNote' && ui.openDay) {
+    const v = e.target.value.trim();
+    if (v) data.notes[ui.openDay] = v; else delete data.notes[ui.openDay];
+    save();
+  }
+});
+
+const dlg = $('#day');
+dlg.addEventListener('close', () => { ui.openDay = null; render(); });
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // tocar fuera cierra
+
+render();
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}

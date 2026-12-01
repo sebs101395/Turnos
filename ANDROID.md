@@ -35,6 +35,15 @@ El APK firmado queda en `android/app/build/outputs/apk/release/app-release.apk`.
 
 Antes de cada versión nueva, sube `versionCode` (+1) y `versionName` en `android/app/build.gradle`. Así Android la instala encima de la anterior sin perder los datos.
 
+## Publicar una versión nueva
+
+1. Sube `versionCode` y `versionName` en `android/app/build.gradle`.
+2. Compila: `bash scripts/apk.sh`
+3. Publica: `python scripts/release.py 1.1 "Qué cambió"`
+
+Esto crea la release `v1.1` en GitHub con el archivo `MisTurnos.apk`. El enlace fijo siempre descarga la última versión:
+https://github.com/sebs101395/Turnos/releases/latest/download/MisTurnos.apk
+
 ## Firma: importante
 
 El APK se firma con la clave `C:\Users\Soporte Inteccon\AndroidDev\keys\misturnos-release.jks`. Las contraseñas están en `android/keystore.properties`, y hay una copia en la misma carpeta `keys`. **Ninguno de los dos archivos se sube a git.**

@@ -92,7 +92,7 @@ function applyTheme() {
   else document.documentElement.dataset.theme = t;
   // color de la barra del sistema en Android
   const eff = t === 'auto' ? (darkMQ.matches ? 'dark' : 'light') : t;
-  document.querySelector('meta[name=theme-color]').content = { light: '#1f8a70', dark: '#182120', sepia: '#7a5a36' }[eff];
+  document.querySelector('meta[name=theme-color]').content = { light: '#1f8a70', dark: '#182120', sepia: '#7a5a36', oled: '#000000' }[eff];
 }
 darkMQ.addEventListener('change', applyTheme);
 applyTheme();
@@ -115,7 +115,35 @@ function monthNav() {
   </div>`;
 }
 
+const DAYS_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const crossesMidnight = (s) => shiftMinutes(s.start, s.end) + (+s.start.slice(0, 2) * 60 + +s.start.slice(3)) > 1440;
+
+function renderList(daysInMonth) {
+  let rows = '';
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ds = ymd(ui.y, ui.m, d);
+    const hol = holidayName(ds);
+    const shifts = shiftsOn(ds);
+    const body = shifts.length
+      ? shifts.map((s) => {
+        const t = typeOf(s);
+        return `<div class="lsh"><span class="chip" style="--c:${t.color}">${esc(t.abbr)}</span>
+          <span class="lname">${esc(t.name)}</span>
+          <span class="ltime">${s.start}–${s.end}${crossesMidnight(s) ? ' <small>+1</small>' : ''} · ${fmtH(shiftMinutes(s.start, s.end) / 60)}</span></div>`;
+      }).join('')
+      : '<span class="muted small">Libre</span>';
+    const cls = ['lrow', isDomFest(ds) ? 'fest' : '', ds === todayStr ? 'today' : '', shifts.length ? '' : 'free'].join(' ');
+    rows += `<button class="${cls}" data-day="${ds}">
+      <div class="ldate"><b>${d}</b><span>${DAYS_SHORT[weekday(ds)]}</span></div>
+      <div class="lbody">${hol ? `<span class="badge">${esc(hol)}</span>` : ''}${body}
+        ${data.notes[ds] ? `<div class="lnote">📝 ${esc(data.notes[ds])}</div>` : ''}</div>
+    </button>`;
+  }
+  return `<div class="list">${rows}</div>`;
+}
+
 function renderCalendar() {
+  const lista = data.settings.vista === 'lista';
   const first = ymd(ui.y, ui.m, 1);
   const lead = (weekday(first) + 6) % 7; // lunes primero
   const daysInMonth = new Date(ui.y, ui.m, 0).getDate();
@@ -139,15 +167,20 @@ function renderCalendar() {
       <b>${esc(t.abbr)}</b> ${esc(t.name)}</button>`).join('');
 
   return `${monthNav()}
+  <div class="seg two" role="radiogroup" aria-label="Vista">
+    <button role="radio" aria-checked="${!lista}" class="${!lista ? 'on' : ''}" data-vista="cal">▦ Calendario</button>
+    <button role="radio" aria-checked="${lista}" class="${lista ? 'on' : ''}" data-vista="lista">☰ Lista</button>
+  </div>
   <div class="brushbar">
     <span class="muted small">Marcar rápido:</span>
     ${brushes}
     <button class="brush erase ${ui.brush === 'erase' ? 'on' : ''}" data-brush="erase">✕ Borrar</button>
   </div>
   ${ui.brush ? `<p class="hint">${ui.brush === 'erase' ? 'Toca un día para borrar sus turnos.' : 'Toca los días para poner o quitar este turno.'} <button class="link" data-brush="${ui.brush}">Terminar</button></p>` : ''}
+  ${lista ? renderList(daysInMonth) : `
   <div class="grid head">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x, i) => `<div class="${i === 6 ? 'fest' : ''}">${x}</div>`).join('')}</div>
-  <div class="grid">${cells}</div>
-  ${hols.length ? `<ul class="small muted holi">${hols.map((h) => `<li><b>${+h.slice(8)}</b> ${DAYS[weekday(h)]} · ${esc(holidayName(h))}</li>`).join('')}</ul>` : ''}
+  <div class="grid">${cells}</div>`}
+  ${hols.length && !lista ?`<ul class="small muted holi">${hols.map((h) => `<li><b>${+h.slice(8)}</b> ${DAYS[weekday(h)]} · ${esc(holidayName(h))}</li>`).join('')}</ul>` : ''}
   <button class="card quick" data-go="sum">
     <div><span class="muted small">Turnos</span><b>${r.shiftsCount}</b></div>
     <div><span class="muted small">Horas</span><b>${fmtH(r.hours)}</b></div>
@@ -241,7 +274,7 @@ function renderSettings() {
     </div>`).join('');
 
   const tema = st.tema || 'auto';
-  const temas = [['auto', '🖥️', 'Sistema'], ['light', '☀️', 'Blanco'], ['sepia', '📜', 'Sepia'], ['dark', '🌙', 'Nocturno']];
+  const temas = [['auto', '🖥️', 'Sistema'], ['light', '☀️', 'Blanco'], ['sepia', '📜', 'Sepia'], ['dark', '🌙', 'Nocturno'], ['oled', '⚫', 'OLED']];
   return `<h2 class="pagetitle">Ajustes</h2>
   <section class="card form">
     <h3>Apariencia</h3>
@@ -401,6 +434,7 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   const ds = b.dataset;
 
+  if (ds.vista) { data.settings.vista = ds.vista; save(); render(); return; }
   if (ds.tema) { data.settings.tema = ds.tema; save(); applyTheme(); render(); return; }
   if (ds.view) { ui.view = ds.view; ui.brush = null; history.replaceState(null, '', '#' + ds.view); render(); return; }
   if (ds.go) { ui.view = ds.go; history.replaceState(null, '', '#' + ds.go); render(); return; }

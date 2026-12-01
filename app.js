@@ -355,7 +355,11 @@ function renderSettings() {
       <select data-s="avisoMin">${[[30, '30 minutos antes'], [60, '1 hora antes'], [120, '2 horas antes'], [720, '12 horas antes']].map(([v, n]) => `<option value="${v}" ${+st.avisoMin === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <button class="btn" data-act="testnotif">Probar aviso</button>` : ''}
     <p class="small muted" id="remInfo">${remInfoText()}</p>
-  </section>` : ''}
+  </section>` : `<section class="card form">
+    <h3>App para Android</h3>
+    <p class="small muted">La app instalable incluye recordatorios antes de cada turno. Los datos de la web no se pasan solos: usa «Exportar copia» aquí e «Importar copia» en la app.</p>
+    <a class="btn" href="https://github.com/sebs101395/Turnos/releases/latest/download/MisTurnos.apk">⬇ Descargar APK</a>
+  </section>`}
 
   <section class="card form">
     <h3>Vinculación y pago</h3>

@@ -84,6 +84,19 @@ function toAbs(date, hhmm) {
   return Date.UTC(y, m - 1, d) / 60000 + h * 60 + mi;
 }
 
+// ---------- Tema ----------
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = data.settings.tema || 'auto';
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.dataset.theme = t;
+  // color de la barra del sistema en Android
+  const eff = t === 'auto' ? (darkMQ.matches ? 'dark' : 'light') : t;
+  document.querySelector('meta[name=theme-color]').content = { light: '#1f8a70', dark: '#182120', sepia: '#7a5a36' }[eff];
+}
+darkMQ.addEventListener('change', applyTheme);
+applyTheme();
+
 // ---------- Render ----------
 function render() {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === ui.view));
@@ -156,6 +169,10 @@ function renderSummary() {
   <div class="card hero">
     <span class="muted small">Neto estimado del mes</span>
     <div class="big">${fmt$(r.neto)}</div>
+    <div class="eq">
+      <span>${laboral ? 'Devengado' : 'Honorarios'} <b>${fmt$(r.devengado)}</b></span>
+      <span>− Seguridad social <b>${fmt$(r.aportesTotal)}</b></span>
+    </div>
     <div class="row3">
       <div><span class="muted small">Turnos</span><b>${r.shiftsCount}</b></div>
       <div><span class="muted small">Horas</span><b>${fmtH(r.hours)}</b></div>
@@ -191,6 +208,15 @@ function renderSummary() {
   </section>
 
   <section class="card">
+    <h3>Resultado del mes</h3>
+    <table>
+      <tr><td>${laboral ? 'Total devengado (bruto)' : 'Total honorarios (bruto)'}</td><td class="num">${fmt$(r.devengado)}</td></tr>
+      <tr><td>Seguridad social</td><td class="num">−${fmt$(r.aportesTotal)}</td></tr>
+      <tr class="total grand"><td>Neto estimado</td><td class="num">${fmt$(r.neto)}</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
     <h3>Exportar y compartir</h3>
     <div class="btns">
       <button class="btn" data-act="ics">📅 Calendario (.ics)</button>
@@ -214,7 +240,15 @@ function renderSettings() {
       <button class="icon danger" data-deltype="${i}" aria-label="Eliminar">✕</button>
     </div>`).join('');
 
+  const tema = st.tema || 'auto';
+  const temas = [['auto', '🖥️', 'Sistema'], ['light', '☀️', 'Blanco'], ['sepia', '📜', 'Sepia'], ['dark', '🌙', 'Nocturno']];
   return `<h2 class="pagetitle">Ajustes</h2>
+  <section class="card form">
+    <h3>Apariencia</h3>
+    <div class="seg" role="radiogroup" aria-label="Tema">
+      ${temas.map(([v, ic, n]) => `<button role="radio" aria-checked="${tema === v}" class="${tema === v ? 'on' : ''}" data-tema="${v}"><span>${ic}</span>${n}</button>`).join('')}
+    </div>
+  </section>
   <section class="card form">
     <h3>Vinculación y pago</h3>
     <label>Tipo de vinculación
@@ -367,6 +401,7 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   const ds = b.dataset;
 
+  if (ds.tema) { data.settings.tema = ds.tema; save(); applyTheme(); render(); return; }
   if (ds.view) { ui.view = ds.view; ui.brush = null; history.replaceState(null, '', '#' + ds.view); render(); return; }
   if (ds.go) { ui.view = ds.go; history.replaceState(null, '', '#' + ds.go); render(); return; }
   if (ds.brush) { ui.brush = ui.brush === ds.brush ? null : ds.brush; render(); return; }

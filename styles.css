@@ -9,10 +9,23 @@
   --fest: #c2412d;
   --warn: #a15c00;
   --radius: 14px;
-  color-scheme: light dark;
+  color-scheme: light;
+}
+/* Nocturno: por elección, o automático si el sistema está en modo oscuro y no se eligió otro tema */
+:root[data-theme=dark] {
+  --bg: #0f1413;
+  --card: #182120;
+  --ink: #e7eeeb;
+  --muted: #93a39d;
+  --line: #26322f;
+  --brand: #3cb592;
+  --brand-ink: #06231b;
+  --fest: #ff7a63;
+  --warn: #f0b35a;
+  color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #0f1413;
     --card: #182120;
     --ink: #e7eeeb;
@@ -22,7 +35,21 @@
     --brand-ink: #06231b;
     --fest: #ff7a63;
     --warn: #f0b35a;
+    color-scheme: dark;
   }
+}
+/* Sepia: tonos cálidos de papel, cómodo para leer */
+:root[data-theme=sepia] {
+  --bg: #efe5cf;
+  --card: #f8f1e0;
+  --ink: #3a2e1f;
+  --muted: #7a6a53;
+  --line: #dfd0b0;
+  --brand: #7a5a36;
+  --brand-ink: #fff8ea;
+  --fest: #b1401f;
+  --warn: #92560a;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -123,7 +150,19 @@ main {
 .quick b, .row3 b { font-size: 1.05rem; }
 .hero { background: var(--brand); color: var(--brand-ink); border: 0; }
 .hero .muted { color: inherit; opacity: .85; }
-.hero .big { font-size: 2rem; font-weight: 750; margin: 2px 0 12px; }
+.hero .big { font-size: 2rem; font-weight: 750; margin: 2px 0 6px; }
+.hero .eq {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .85rem; opacity: .95;
+  padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+tr.grand td { font-size: 1.1rem; color: var(--brand); }
+.seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.seg button {
+  border: 1.5px solid var(--line); background: var(--bg); border-radius: 10px; padding: 8px 4px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .8rem;
+}
+.seg button span { font-size: 1.2rem; }
+.seg button.on { border-color: var(--brand); color: var(--brand); font-weight: 650; background: color-mix(in srgb, var(--brand) 10%, var(--card)); }
 .row3 { display: flex; justify-content: space-between; gap: 8px; }
 
 table { width: 100%; border-collapse: collapse; font-size: .92rem; }

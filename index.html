@@ -9,6 +9,10 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <script>
+    // Aplica el tema guardado antes de pintar, para evitar un parpadeo.
+    try { const t = JSON.parse(localStorage.getItem('mis-turnos-v1')).settings.tema; if (t && t !== 'auto') document.documentElement.dataset.theme = t; } catch {}
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>

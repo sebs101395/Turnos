@@ -84,7 +84,7 @@ button { cursor: pointer; }
 
 .appbar {
   display: flex; align-items: center; gap: 10px;
-  padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
+  padding: calc(var(--safe-area-inset-top, env(safe-area-inset-top)) + 12px) 16px 12px;
   background: var(--brand); color: var(--brand-ink);
 }
 .appbar h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
@@ -99,7 +99,7 @@ main {
 
 .tabs {
   display: flex; border-top: 1px solid var(--line); background: var(--card);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom));
 }
 .tab {
   flex: 1; border: 0; background: none; padding: 8px 0 10px;
@@ -245,9 +245,10 @@ dialog {
   background: var(--card); color: var(--ink);
 }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
-#dayBody { padding: 16px 16px calc(env(safe-area-inset-bottom) + 18px); }
+#dayBody { padding: 16px 16px calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 18px); }
 .dayhead { display: flex; justify-content: space-between; align-items: flex-start; }
-.dayhead h3 { margin: 0 0 4px; text-transform: capitalize; }
+.dayhead h3 { margin: 0 0 4px; }
+.dayhead h3::first-letter { text-transform: uppercase; }
 .badge { display: inline-block; font-size: .78rem; color: var(--fest); background: color-mix(in srgb, var(--fest) 12%, transparent); padding: 2px 8px; border-radius: 999px; }
 .shiftlist { list-style: none; margin: 12px 0; padding: 0; }
 .shiftlist li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }

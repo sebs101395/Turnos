@@ -16,6 +16,8 @@ Luego abre http://127.0.0.1:8765. Las pruebas de cálculo están en http://127.0
 
 Publica la carpeta en un hosting gratuito con HTTPS. La opción más rápida es arrastrarla a https://app.netlify.com/drop; también sirven GitHub Pages o Vercel. Abre la URL en Chrome y elige *Menú ⋮ → Agregar a la pantalla principal* para instalarla como app.
 
+**App Android (APK)**: ver [ANDROID.md](ANDROID.md).
+
 ## Archivos
 
 | Archivo | Qué hace |

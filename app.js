@@ -26,7 +26,12 @@ const DEFAULT_SETTINGS = {
   arlPaga: 'yo',
   arlClase: 3,
   ccf: 0,
+  recordatorio: false, // solo en la app Android
+  avisoMin: 60,
 };
+
+// Funciones nativas: solo existen dentro del APK (ver native/entry.js)
+const Native = window.Native?.isNative ? window.Native : null;
 
 // ---------- Estado ----------
 function load() {
@@ -39,7 +44,67 @@ function load() {
   return { settings: { ...DEFAULT_SETTINGS }, types: structuredClone(DEFAULT_TYPES), shifts: [], notes: {} };
 }
 let data = load();
-const save = () => localStorage.setItem(KEY, JSON.stringify(data));
+function save() {
+  const json = JSON.stringify(data);
+  localStorage.setItem(KEY, json);
+  if (Native) {
+    Native.setStore(KEY, json).catch(() => {}); // copia en el almacenamiento nativo de Android
+    scheduleReminders();
+  }
+}
+
+// ---------- Recordatorios (app Android) ----------
+let remTimer;
+function scheduleReminders() {
+  clearTimeout(remTimer);
+  remTimer = setTimeout(syncReminders, 800);
+}
+const leadLabel = (min) => (min < 60 ? `Empieza en ${min} min` : `Empieza en ${min / 60} h`);
+async function syncReminders() {
+  if (!Native) return;
+  const st = data.settings;
+  let list = [];
+  if (st.recordatorio && (await Native.notifPermission(false))) {
+    const now = Date.now();
+    const horizon = now + 45 * 864e5; // próximos 45 días
+    const lead = (+st.avisoMin || 60) * 60000;
+    list = data.shifts
+      .map((s) => {
+        const [y, m, d] = s.date.split('-').map(Number);
+        const [h, mi] = s.start.split(':').map(Number);
+        return { s, at: new Date(new Date(y, m - 1, d, h, mi).getTime() - lead) };
+      })
+      .filter((x) => x.at.getTime() > now + 30000 && x.at.getTime() < horizon)
+      .sort((a, b) => a.at - b.at)
+      .slice(0, 60)
+      .map((x, i) => {
+        const t = typeOf(x.s);
+        const hol = holidayName(x.s.date);
+        return {
+          id: i + 1,
+          at: x.at,
+          title: `Turno ${t.name} a las ${x.s.start}`,
+          body: `${leadLabel(+st.avisoMin || 60)} · ${x.s.start}–${x.s.end}${hol ? ` · festivo (${hol})` : ''}`,
+        };
+      });
+  }
+  try {
+    ui.remInfo = await Native.replaceReminders(list);
+  } catch (e) {
+    ui.remInfo = { error: String(e?.message || e) };
+  }
+  const el = document.getElementById('remInfo');
+  if (el) el.innerHTML = remInfoText();
+}
+function remInfoText() {
+  const r = ui.remInfo;
+  if (!data.settings.recordatorio) return 'Los avisos están desactivados.';
+  if (!r) return 'Programando avisos…';
+  if (r.error) return `No se pudieron programar los avisos: ${esc(r.error)}`;
+  let t = r.count ? `${r.count} aviso${r.count === 1 ? '' : 's'} programado${r.count === 1 ? '' : 's'} para los próximos 45 días.` : 'No hay turnos próximos para avisar.';
+  if (r.inexact) t += ' <span class="warn">Android puede retrasar los avisos unos minutos. Para que lleguen a la hora exacta, activa «Alarmas y recordatorios».</span> <button class="link" data-act="exactset">Abrir ajuste</button>';
+  return t;
+}
 
 const today = new Date();
 const todayStr = ymd(today.getFullYear(), today.getMonth() + 1, today.getDate());
@@ -93,6 +158,7 @@ function applyTheme() {
   // color de la barra del sistema en Android
   const eff = t === 'auto' ? (darkMQ.matches ? 'dark' : 'light') : t;
   document.querySelector('meta[name=theme-color]').content = { light: '#1f8a70', dark: '#182120', sepia: '#7a5a36', oled: '#000000' }[eff];
+  Native?.setBars(eff === 'dark' || eff === 'oled');
 }
 darkMQ.addEventListener('change', applyTheme);
 applyTheme();
@@ -282,6 +348,15 @@ function renderSettings() {
       ${temas.map(([v, ic, n]) => `<button role="radio" aria-checked="${tema === v}" class="${tema === v ? 'on' : ''}" data-tema="${v}"><span>${ic}</span>${n}</button>`).join('')}
     </div>
   </section>
+  ${Native ? `<section class="card form">
+    <h3>Recordatorios</h3>
+    <label class="check"><input type="checkbox" data-s="recordatorio" ${st.recordatorio ? 'checked' : ''}> Avisarme antes de cada turno</label>
+    ${st.recordatorio ? `<label>Anticipación
+      <select data-s="avisoMin">${[[30, '30 minutos antes'], [60, '1 hora antes'], [120, '2 horas antes'], [720, '12 horas antes']].map(([v, n]) => `<option value="${v}" ${+st.avisoMin === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <button class="btn" data-act="testnotif">Probar aviso</button>` : ''}
+    <p class="small muted" id="remInfo">${remInfoText()}</p>
+  </section>` : ''}
+
   <section class="card form">
     <h3>Vinculación y pago</h3>
     <label>Tipo de vinculación
@@ -388,6 +463,13 @@ function tryAdd(d, start, end, typeId) {
 
 // ---------- Archivos ----------
 function download(name, mime, text) {
+  if (Native) {
+    // En Android se abre el menú "Compartir" (Drive, WhatsApp, Archivos, Google Calendar…)
+    Native.shareFile(name, mime, text).catch((e) => {
+      if (!/cancel/i.test(String(e?.message || e))) toast('No se pudo compartir el archivo');
+    });
+    return;
+  }
   const blob = new Blob([text], { type: mime });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -480,6 +562,10 @@ document.addEventListener('click', (e) => {
       if (tryAdd(ui.openDay, s, en, 'custom')) refreshDay();
       break;
     }
+    case 'testnotif':
+      Native?.testNotification().then(() => toast('Llegará un aviso de prueba en 5 segundos')).catch(() => toast('No se pudo programar el aviso'));
+      break;
+    case 'exactset': Native?.openExactAlarmSettings(); break;
     case 'csv': exportCSV(); break;
     case 'ics': exportICS(); break;
     case 'addtype':
@@ -502,9 +588,15 @@ document.addEventListener('change', async (e) => {
   if (el.dataset.s) {
     const k = el.dataset.s;
     let v = el.type === 'checkbox' ? el.checked : el.value;
-    if (el.type === 'number' || ['arlClase', 'ccf'].includes(k)) v = Number(v) || 0;
+    if (el.type === 'number' || ['arlClase', 'ccf', 'avisoMin'].includes(k)) v = Number(v) || 0;
+    if (k === 'recordatorio' && v && Native && !(await Native.notifPermission(true))) {
+      el.checked = false;
+      alert('Para recibir avisos, permite las notificaciones de Mis Turnos en los ajustes de Android.');
+      return;
+    }
     data.settings[k] = v;
     save();
+    if (k === 'recordatorio') { ui.remInfo = null; render(); return; }
     if (['tipo', 'pago', 'arlPaga'].includes(k)) render();
     else toast('Guardado');
     return;
@@ -542,7 +634,28 @@ dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); //
 
 render();
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+if (Native) {
+  // Si Android borró los datos del WebView, recuperarlos de la copia nativa.
+  if (!localStorage.getItem(KEY)) {
+    Native.getStore(KEY).then((v) => {
+      if (v) { localStorage.setItem(KEY, v); data = load(); applyTheme(); render(); scheduleReminders(); }
+    }).catch(() => {});
+  } else {
+    Native.setStore(KEY, localStorage.getItem(KEY)).catch(() => {});
+  }
+  // Botón "atrás": cierra la hoja del día, sale del modo pincel o vuelve al calendario antes de salir.
+  Native.onBack(() => {
+    const dlg = $('#day');
+    if (dlg.open) { dlg.close(); return true; }
+    if (ui.brush) { ui.brush = null; render(); return true; }
+    if (ui.view !== 'cal') { ui.view = 'cal'; render(); return true; }
+    return false;
+  });
+  Native.onResume(() => { render(); scheduleReminders(); });
+  scheduleReminders();
+}
+
+if (!Native && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // Al instalarse una versión nueva, recargar una vez para mostrarla.
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;

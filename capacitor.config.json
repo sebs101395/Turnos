@@ -1,0 +1,18 @@
+{
+  "appId": "co.misturnos.app",
+  "appName": "Mis Turnos",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#1f8a70"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_turno",
+      "iconColor": "#1f8a70"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cruz blanca del ícono de Mis Turnos (zona segura del ícono adaptable: 66dp centrales) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M46,34h16v12h12v16H62v12H46V62H34V46h12z"/>
+</vector>

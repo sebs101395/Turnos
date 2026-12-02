@@ -5,7 +5,7 @@ Lista de pasos y textos listos para copiar. Lo marcado con 👤 lo tienes que ha
 ## 0. Antes de empezar
 
 - [x] Política de privacidad publicada: https://sebs101395.github.io/Turnos/privacidad.html
-  - 👤 Completar los campos en amarillo (`[COMPLETAR: …]`): nombre o razón social, cédula/NIT, ciudad, región de Supabase y fecha.
+  - 👤 **Obligatorio antes de publicar al público:** agregar a la política **dirección y teléfono** del responsable (Decreto 1377 de 2013, art. 13). No tienen que ser personales: sirve una línea prepago o WhatsApp Business dedicado y una dirección de notificación (apartado 4-72, oficina virtual o coworking). Si se constituye una SAS, usar los datos de la empresa.
   - 👤 **Recomendado:** que un abogado revise la política (Ley 1581 de 2012). Guardas datos de salario de terceros.
 - [x] Opción para eliminar la cuenta dentro de la app, más una página web que explica cómo hacerlo: https://sebs101395.github.io/Turnos/privacidad.html#eliminar
 - [x] Casilla de autorización de tratamiento de datos antes de crear la cuenta. Se guarda la fecha y la versión aceptada.

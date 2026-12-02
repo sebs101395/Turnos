@@ -1,7 +1,7 @@
 // Puente entre la app web y las funciones nativas de Android (Capacitor).
 // Se empaqueta con esbuild en www/native.js y solo se incluye en el APK.
 // app.js lo usa a través de window.Native; en la versión web no existe.
-import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
@@ -9,6 +9,8 @@ import { Share } from '@capacitor/share';
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 const CHANNEL = 'turnos';
+// Plugin propio (android/.../WidgetPlugin.java): redibuja el widget "Próximo turno"
+const TurnosWidget = registerPlugin('TurnosWidget');
 
 window.Native = {
   isNative: Capacitor.isNativePlatform(),
@@ -20,6 +22,7 @@ window.Native = {
   },
   async setStore(key, value) {
     await Preferences.set({ key, value });
+    TurnosWidget.refresh().catch(() => {}); // el widget lee estos mismos datos
   },
 
   // ---- Archivos: se escriben en caché y se abren con el menú "Compartir" de Android ----

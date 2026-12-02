@@ -30,6 +30,8 @@ const DEFAULT_SETTINGS = {
   ccf: 0,
   recordatorio: false, // solo en la app Android
   avisoMin: 60,
+  nocheAntes: false, // aviso adicional la noche anterior
+  nocheHora: '20:00',
 };
 
 // Funciones nativas: solo existen dentro del APK (ver native/entry.js)
@@ -37,7 +39,7 @@ const Native = window.Native?.isNative ? window.Native : null;
 // Cuenta y sincronización (se crea al final si hay proyecto de Supabase configurado)
 let cloud = null;
 // Ajustes propios de cada dispositivo: no se sincronizan
-const LOCAL_ONLY = ['tema', 'vista', 'recordatorio', 'avisoMin'];
+const LOCAL_ONLY = ['tema', 'vista', 'recordatorio', 'avisoMin', 'nocheAntes', 'nocheHora'];
 
 // ---------- Estado ----------
 function normalize(d) {
@@ -90,25 +92,42 @@ async function syncReminders() {
     const now = Date.now();
     const horizon = now + 45 * 864e5; // próximos 45 días
     const lead = (+st.avisoMin || 60) * 60000;
-    list = data.shifts
-      .map((s) => {
-        const [y, m, d] = s.date.split('-').map(Number);
-        const [h, mi] = s.start.split(':').map(Number);
-        return { s, at: new Date(new Date(y, m - 1, d, h, mi).getTime() - lead) };
-      })
+    const at = (date, hhmm) => {
+      const [y, m, d] = date.split('-').map(Number);
+      const [h, mi] = hhmm.split(':').map(Number);
+      return new Date(y, m - 1, d, h, mi);
+    };
+    // Aviso antes de cada turno
+    const items = data.shifts.map((s) => {
+      const t = typeOf(s);
+      const hol = holidayName(s.date);
+      return {
+        at: new Date(at(s.date, s.start).getTime() - lead),
+        title: `Turno ${t.name} a las ${s.start}`,
+        body: `${leadLabel(+st.avisoMin || 60)} · ${s.start}–${s.end}${hol ? ` · festivo (${hol})` : ''}`,
+      };
+    });
+    // Aviso la noche anterior: uno por día con turnos, con todos los turnos de ese día
+    if (st.nocheAntes) {
+      const byDate = {};
+      for (const s of data.shifts) (byDate[s.date] ||= []).push(s);
+      for (const [date, list] of Object.entries(byDate)) {
+        list.sort((a, b) => a.start.localeCompare(b.start));
+        const when = at(addDays(date, -1), st.nocheHora || '20:00');
+        if (when >= at(date, list[0].start)) continue; // el turno empieza antes de la hora del aviso
+        const hol = holidayName(date);
+        items.push({
+          at: when,
+          title: `Mañana: ${list.map((s) => `${typeOf(s).name} ${s.start}–${s.end}`).join(' y ')}`,
+          body: `${dayLabel(date).replace(/^./, (c) => c.toUpperCase())}${hol ? ` · festivo (${hol})` : ''}`,
+        });
+      }
+    }
+    list = items
       .filter((x) => x.at.getTime() > now + 30000 && x.at.getTime() < horizon)
       .sort((a, b) => a.at - b.at)
       .slice(0, 60)
-      .map((x, i) => {
-        const t = typeOf(x.s);
-        const hol = holidayName(x.s.date);
-        return {
-          id: i + 1,
-          at: x.at,
-          title: `Turno ${t.name} a las ${x.s.start}`,
-          body: `${leadLabel(+st.avisoMin || 60)} · ${x.s.start}–${x.s.end}${hol ? ` · festivo (${hol})` : ''}`,
-        };
-      });
+      .map((x, i) => ({ id: i + 1, ...x }));
   }
   try {
     ui.remInfo = await Native.replaceReminders(list);
@@ -379,6 +398,8 @@ function renderSettings() {
     <label class="check"><input type="checkbox" data-s="recordatorio" ${st.recordatorio ? 'checked' : ''}> Avisarme antes de cada turno</label>
     ${st.recordatorio ? `<label>Anticipación
       <select data-s="avisoMin">${[[30, '30 minutos antes'], [60, '1 hora antes'], [120, '2 horas antes'], [720, '12 horas antes']].map(([v, n]) => `<option value="${v}" ${+st.avisoMin === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="check"><input type="checkbox" data-s="nocheAntes" ${st.nocheAntes ? 'checked' : ''}> También avisarme la noche anterior</label>
+    ${st.nocheAntes ? `<label>Hora del aviso de la noche anterior<input type="time" data-s="nocheHora" value="${st.nocheHora || '20:00'}"></label>` : ''}
     <button class="btn" data-act="testnotif">Probar aviso</button>` : ''}
     <p class="small muted" id="remInfo">${remInfoText()}</p>
   </section>` : `<section class="card form">
@@ -733,7 +754,7 @@ document.addEventListener('change', async (e) => {
     data.settings[k] = v;
     if (!LOCAL_ONLY.includes(k)) touch('settings');
     save();
-    if (k === 'recordatorio') { ui.remInfo = null; render(); return; }
+    if (k === 'recordatorio' || k === 'nocheAntes') { ui.remInfo = null; render(); return; }
     if (['tipo', 'pago', 'arlPaga'].includes(k)) render();
     else toast('Guardado');
     return;

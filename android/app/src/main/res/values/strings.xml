@@ -4,4 +4,6 @@
     <string name="title_activity_main">Mis Turnos</string>
     <string name="package_name">co.misturnos.app</string>
     <string name="custom_url_scheme">co.misturnos.app</string>
+    <string name="widget_name">Próximo turno</string>
+    <string name="widget_description">Muestra el turno en curso o el siguiente</string>
 </resources>

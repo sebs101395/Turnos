@@ -24,6 +24,11 @@ drop policy if exists "actualizar mis datos" on public.user_data;
 create policy "actualizar mis datos" on public.user_data
   for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
+-- Permisos de la tabla: los proyectos nuevos de Supabase no los dan por defecto.
+-- Solo usuarios con sesión; las políticas de arriba los limitan a su propia fila.
+grant usage on schema public to authenticated;
+grant select, insert, update on public.user_data to authenticated;
+
 -- Los usuarios anónimos no tienen ningún acceso a la tabla.
 revoke all on public.user_data from anon;
 

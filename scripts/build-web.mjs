@@ -7,7 +7,7 @@ const OUT = 'www';
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT);
 
-for (const f of ['app.js', 'calc.js', 'styles.css', 'manifest.webmanifest']) cpSync(f, `${OUT}/${f}`);
+for (const f of ['app.js', 'calc.js', 'cloud.js', 'cloud-config.js', 'styles.css', 'manifest.webmanifest']) cpSync(f, `${OUT}/${f}`);
 cpSync('icons', `${OUT}/icons`, { recursive: true });
 
 await build({

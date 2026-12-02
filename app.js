@@ -2,6 +2,8 @@
 import {
   pad, ymd, addDays, weekday, shiftMinutes, holidayName, isDomFest, calcMonth, CATS, CAT_LABEL, ARL,
 } from './calc.js';
+import { Cloud } from './cloud.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './cloud-config.js';
 
 const KEY = 'mis-turnos-v1';
 
@@ -32,19 +34,39 @@ const DEFAULT_SETTINGS = {
 
 // Funciones nativas: solo existen dentro del APK (ver native/entry.js)
 const Native = window.Native?.isNative ? window.Native : null;
+// Cuenta y sincronización (se crea al final si hay proyecto de Supabase configurado)
+let cloud = null;
+// Ajustes propios de cada dispositivo: no se sincronizan
+const LOCAL_ONLY = ['tema', 'vista', 'recordatorio', 'avisoMin'];
 
 // ---------- Estado ----------
+function normalize(d) {
+  return {
+    settings: { ...DEFAULT_SETTINGS, ...d.settings },
+    types: d.types?.length ? d.types : structuredClone(DEFAULT_TYPES),
+    shifts: d.shifts || [],
+    notes: d.notes || {},
+    meta: d.meta || {}, // marca de tiempo de cada elemento ('s:<id>', 'n:<fecha>', 'settings', 'types')
+    deleted: d.deleted || {}, // elementos borrados y cuándo
+  };
+}
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && d.shifts) {
-      return { settings: { ...DEFAULT_SETTINGS, ...d.settings }, types: d.types?.length ? d.types : DEFAULT_TYPES, shifts: d.shifts, notes: d.notes || {} };
-    }
+    if (d && d.shifts) return normalize(d);
   } catch {}
-  return { settings: { ...DEFAULT_SETTINGS }, types: structuredClone(DEFAULT_TYPES), shifts: [], notes: {} };
+  return normalize({});
 }
 let data = load();
+/** Registra que un elemento cambió (para combinar cambios entre dispositivos). */
+function touch(key) { data.meta[key] = Date.now(); delete data.deleted[key]; }
+/** Registra que un elemento se borró. */
+function tomb(key) { data.deleted[key] = Date.now(); delete data.meta[key]; }
 function save() {
+  saveLocal();
+  cloud?.schedule();
+}
+function saveLocal() {
   const json = JSON.stringify(data);
   localStorage.setItem(KEY, json);
   if (Native) {
@@ -128,11 +150,14 @@ const dayLabel = (d) => {
 };
 
 function addShift(date, start, end, typeId) {
-  data.shifts.push({ id: uid(), date, start, end, typeId });
+  const id = uid();
+  data.shifts.push({ id, date, start, end, typeId });
+  touch(`s:${id}`);
   save();
 }
 function removeShift(id) {
   data.shifts = data.shifts.filter((s) => s.id !== id);
+  tomb(`s:${id}`);
   save();
 }
 function overlaps(date, start, end, ignoreId) {
@@ -348,6 +373,7 @@ function renderSettings() {
       ${temas.map(([v, ic, n]) => `<button role="radio" aria-checked="${tema === v}" class="${tema === v ? 'on' : ''}" data-tema="${v}"><span>${ic}</span>${n}</button>`).join('')}
     </div>
   </section>
+  ${cloud ? renderAccount() : ''}
   ${Native ? `<section class="card form">
     <h3>Recordatorios</h3>
     <label class="check"><input type="checkbox" data-s="recordatorio" ${st.recordatorio ? 'checked' : ''}> Avisarme antes de cada turno</label>
@@ -413,7 +439,7 @@ function renderSettings() {
 
   <section class="card form">
     <h3>Copia de seguridad</h3>
-    <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta una copia para pasarlos a otro celular.</p>
+    <p class="small muted">${cloud?.user ? 'Tus datos ya se guardan en la nube. Si quieres, también puedes exportar una copia en un archivo.' : 'Los datos se guardan solo en este dispositivo. Exporta una copia para pasarlos a otro celular.'}</p>
     <div class="btns">
       <button class="btn" data-act="backup">⬇ Exportar copia</button>
       <button class="btn" data-act="restore">⬆ Importar copia</button>
@@ -421,6 +447,76 @@ function renderSettings() {
     <input type="file" id="restoreFile" accept="application/json,.json" hidden>
     <button class="btn danger" data-act="wipe">Borrar todos los datos</button>
   </section>`;
+}
+
+// ---------- Cuenta y sincronización ----------
+function renderAccount() {
+  if (cloud.user) {
+    return `<section class="card form">
+    <h3>Cuenta y sincronización</h3>
+    <p>Sesión iniciada como <b>${esc(cloud.user.email)}</b></p>
+    <p class="small muted" id="syncInfo">${syncText()}</p>
+    <div class="btns">
+      <button class="btn" data-act="syncnow">⟳ Sincronizar ahora</button>
+      <button class="btn" data-act="logout">Cerrar sesión</button>
+    </div>
+    <button class="btn danger" data-act="delaccount">Eliminar mi cuenta y mis datos de la nube</button>
+  </section>`;
+  }
+  return `<section class="card form">
+    <h3>Cuenta y sincronización</h3>
+    <p class="small muted">Inicia sesión para guardar tus turnos en la nube y usarlos igual en la app y en la web. Los turnos que ya tienes en este dispositivo se suben automáticamente.</p>
+    ${ui.authEmail
+      ? `<p class="small">Enviamos un código a <b>${esc(ui.authEmail)}</b>. Si no llega en un minuto, revisa la carpeta de spam.</p>
+      <label>Código<input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label>
+      <div class="btns"><button class="btn" data-act="verify">Entrar</button><button class="btn" data-act="authback">Cambiar correo</button></div>`
+      : `<label>Correo electrónico<input id="authEmail" type="email" inputmode="email" autocomplete="email" placeholder="tu@correo.com"></label>
+      <button class="btn" data-act="sendcode">Enviar código</button>`}
+    <p class="small warn" id="authMsg"></p>
+  </section>`;
+}
+const ago = (t) => {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'hace un momento';
+  if (s < 3600) return `hace ${Math.round(s / 60)} min`;
+  return `a las ${new Date(t).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`;
+};
+function syncText() {
+  const st = cloud.status;
+  if (st.state === 'syncing') return 'Sincronizando…';
+  if (st.state === 'error') return `<span class="warn">No se pudo sincronizar: ${esc(st.error)}</span>`;
+  if (st.state === 'offline') return 'Sin conexión. Los cambios quedan guardados en este dispositivo y se suben al volver la conexión.';
+  if (st.last) return `Todo sincronizado (${ago(st.last)}).`;
+  return 'Pendiente de sincronizar.';
+}
+/** Documento que se sube a la nube: todo menos los ajustes propios del dispositivo. */
+function cloudDoc() {
+  const settings = { ...data.settings };
+  for (const k of LOCAL_ONLY) delete settings[k];
+  return { shifts: data.shifts, notes: data.notes, settings, types: data.types, meta: data.meta, deleted: data.deleted };
+}
+/** Aplica lo que llegó de la nube, conservando los ajustes propios del dispositivo. */
+function applyCloudDoc(doc) {
+  const keep = Object.fromEntries(LOCAL_ONLY.filter((k) => data.settings[k] !== undefined).map((k) => [k, data.settings[k]]));
+  data = normalize({ ...doc, settings: { ...doc.settings, ...keep } });
+  saveLocal();
+  applyTheme();
+  const dlg = $('#day');
+  if (dlg.open && ui.openDay && document.activeElement?.id !== 'dayNote') openDay(ui.openDay);
+  render();
+}
+let lastUser;
+function updateCloudUI() {
+  const st = cloud.status;
+  const badge = $('#cloudBadge');
+  badge.hidden = !cloud.user;
+  badge.textContent = st.state === 'syncing' ? '⟳' : st.state === 'error' || st.state === 'offline' ? '⚠' : '☁';
+  badge.title = cloud.user ? syncText().replace(/<[^>]+>/g, '') : '';
+  badge.classList.toggle('bad', st.state === 'error' || st.state === 'offline');
+  const userNow = cloud.user?.id || null;
+  if (userNow !== lastUser) { lastUser = userNow; if (ui.view === 'set') render(); return; }
+  const info = $('#syncInfo');
+  if (info) info.innerHTML = syncText();
 }
 
 // ---------- Hoja del día ----------
@@ -529,6 +625,7 @@ document.addEventListener('click', (e) => {
   if (ds.day) {
     const d = ds.day;
     if (ui.brush === 'erase') {
+      for (const s of data.shifts) if (s.date === d) tomb(`s:${s.id}`);
       data.shifts = data.shifts.filter((s) => s.date !== d);
       save(); render();
     } else if (ui.brush) {
@@ -551,7 +648,7 @@ document.addEventListener('click', (e) => {
   if (ds.deltype) {
     const i = +ds.deltype;
     if (confirm(`¿Eliminar el tipo "${data.types[i].name}"? Los turnos ya registrados se conservan.`)) {
-      data.types.splice(i, 1); save(); render();
+      data.types.splice(i, 1); touch('types'); save(); render();
     }
     return;
   }
@@ -574,14 +671,49 @@ document.addEventListener('click', (e) => {
     case 'ics': exportICS(); break;
     case 'addtype':
       data.types.push({ id: uid(), name: 'Nuevo turno', abbr: 'X', start: '07:00', end: '13:00', color: '#8a5cc2' });
-      save(); render(); break;
+      touch('types'); save(); render(); break;
     case 'backup':
       download(`mis-turnos-copia-${todayStr}.json`, 'application/json', JSON.stringify({ app: 'mis-turnos', version: 1, ...data }, null, 2));
       break;
     case 'restore': $('#restoreFile').click(); break;
     case 'wipe':
-      if (confirm('¿Borrar todos los turnos, notas y ajustes de este dispositivo? No se puede deshacer.')) {
-        localStorage.removeItem(KEY); data = load(); render(); toast('Datos borrados');
+      if (confirm(cloud?.user
+        ? '¿Borrar todos los turnos, notas y ajustes de este dispositivo y de la nube? No se puede deshacer.'
+        : '¿Borrar todos los turnos, notas y ajustes de este dispositivo? No se puede deshacer.')) {
+        const old = data;
+        data = normalize({});
+        for (const s of old.shifts) tomb(`s:${s.id}`);
+        for (const n of Object.keys(old.notes)) tomb(`n:${n}`);
+        touch('settings'); touch('types');
+        save(); applyTheme(); render(); toast('Datos borrados');
+      }
+      break;
+    case 'sendcode': {
+      const email = $('#authEmail').value.trim();
+      if (!/^\S+@\S+\.\S+$/.test(email)) { $('#authMsg').textContent = 'Escribe un correo válido.'; break; }
+      b.disabled = true;
+      cloud.sendCode(email)
+        .then(() => { ui.authEmail = email; render(); $('#authCode')?.focus(); })
+        .catch((err) => { $('#authMsg').textContent = err.message; b.disabled = false; });
+      break;
+    }
+    case 'verify': {
+      const code = $('#authCode').value.replace(/\D/g, '');
+      if (code.length < 6) { $('#authMsg').textContent = 'Escribe el código que llegó al correo.'; break; }
+      b.disabled = true;
+      cloud.verifyCode(ui.authEmail, code)
+        .then(() => { ui.authEmail = null; toast('Sesión iniciada'); render(); })
+        .catch((err) => { $('#authMsg').textContent = err.message; b.disabled = false; });
+      break;
+    }
+    case 'authback': ui.authEmail = null; render(); break;
+    case 'syncnow': cloud?.sync(); break;
+    case 'logout':
+      if (confirm('¿Cerrar sesión? Tus datos siguen guardados en este dispositivo y en la nube.')) cloud.signOut().then(render);
+      break;
+    case 'delaccount':
+      if (confirm('¿Eliminar tu cuenta y todos tus datos guardados en la nube? Los datos de este dispositivo se conservan. No se puede deshacer.')) {
+        cloud.deleteAccount().then(() => { toast('Cuenta eliminada'); render(); }).catch((err) => alert(err.message));
       }
       break;
   }
@@ -599,6 +731,7 @@ document.addEventListener('change', async (e) => {
       return;
     }
     data.settings[k] = v;
+    if (!LOCAL_ONLY.includes(k)) touch('settings');
     save();
     if (k === 'recordatorio') { ui.remInfo = null; render(); return; }
     if (['tipo', 'pago', 'arlPaga'].includes(k)) render();
@@ -608,6 +741,7 @@ document.addEventListener('change', async (e) => {
   if (el.dataset.tf) {
     const i = +el.closest('.typerow').dataset.i;
     data.types[i][el.dataset.tf] = el.value;
+    touch('types');
     save();
     toast('Guardado');
     return;
@@ -617,8 +751,15 @@ document.addEventListener('change', async (e) => {
       const d = JSON.parse(await el.files[0].text());
       if (!Array.isArray(d.shifts)) throw new Error();
       if (!confirm(`La copia tiene ${d.shifts.length} turnos. ¿Reemplazar los datos actuales?`)) return;
-      data = { settings: { ...DEFAULT_SETTINGS, ...d.settings }, types: d.types?.length ? d.types : DEFAULT_TYPES, shifts: d.shifts, notes: d.notes || {} };
-      save(); render(); toast('Copia importada');
+      // La copia reemplaza todo: se marca como el cambio más reciente para que también gane en la nube.
+      const old = data;
+      data = normalize({ ...d, meta: {}, deleted: {} });
+      for (const s of old.shifts) if (!data.shifts.some((x) => x.id === s.id)) tomb(`s:${s.id}`);
+      for (const n of Object.keys(old.notes)) if (!(n in data.notes)) tomb(`n:${n}`);
+      for (const s of data.shifts) touch(`s:${s.id}`);
+      for (const n of Object.keys(data.notes)) touch(`n:${n}`);
+      touch('settings'); touch('types');
+      save(); applyTheme(); render(); toast('Copia importada');
     } catch { alert('El archivo no es una copia válida de Mis Turnos.'); }
     el.value = '';
   }
@@ -627,7 +768,7 @@ document.addEventListener('change', async (e) => {
 document.addEventListener('input', (e) => {
   if (e.target.id === 'dayNote' && ui.openDay) {
     const v = e.target.value.trim();
-    if (v) data.notes[ui.openDay] = v; else delete data.notes[ui.openDay];
+    if (v) { data.notes[ui.openDay] = v; touch(`n:${ui.openDay}`); } else { delete data.notes[ui.openDay]; tomb(`n:${ui.openDay}`); }
     save();
   }
 });
@@ -635,6 +776,16 @@ document.addEventListener('input', (e) => {
 const dlg = $('#day');
 dlg.addEventListener('close', () => { ui.openDay = null; render(); });
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // tocar fuera cierra
+
+if (SUPABASE_URL && SUPABASE_KEY) {
+  cloud = new Cloud({ url: SUPABASE_URL, key: SUPABASE_KEY, getDoc: cloudDoc, applyDoc: applyCloudDoc, onChange: updateCloudUI });
+  lastUser = cloud.user?.id || null;
+  updateCloudUI();
+  cloud.sync();
+  window.addEventListener('online', () => cloud.sync());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloud.sync(); });
+  setInterval(() => { if (document.visibilityState === 'visible') cloud.sync(); }, 120000);
+}
 
 render();
 
@@ -655,7 +806,7 @@ if (Native) {
     if (ui.view !== 'cal') { ui.view = 'cal'; render(); return true; }
     return false;
   });
-  Native.onResume(() => { render(); scheduleReminders(); });
+  Native.onResume(() => { render(); scheduleReminders(); cloud?.sync(); });
   scheduleReminders();
 }
 

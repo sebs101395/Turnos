@@ -89,6 +89,12 @@ button { cursor: pointer; }
 }
 .appbar h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
 .logo { font-size: 1.3rem; }
+.cloudbadge {
+  margin-left: auto; border: 0; background: color-mix(in srgb, currentColor 15%, transparent); color: inherit;
+  width: 34px; height: 34px; border-radius: 50%; font-size: 1.05rem; display: grid; place-items: center;
+}
+.cloudbadge.bad { background: var(--warn); color: #fff; }
+.cloudbadge[hidden] { display: none; }
 
 main {
   min-width: 0;

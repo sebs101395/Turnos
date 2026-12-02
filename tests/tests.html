@@ -3,6 +3,7 @@
 <body><pre id="out">ejecutando…</pre>
 <script type="module">
 import { holidays, calcMonth } from '../calc.js';
+import { mergeDocs, canon, Cloud } from '../cloud.js';
 const out = [];
 let fail = 0;
 const eq = (name, got, exp, tol = 0.5) => {
@@ -65,6 +66,66 @@ eq('OPS sin auxilio', r.aux, 0);
 r = calcMonth(sh, { ...ops, valorHora: 80000 }, 2026, 11);
 eq('OPS IBC 40%', r.ibc, 240 * 80000 * 0.4);
 eq('OPS con FSP 1%', r.aportes.some((a) => a.label.startsWith('Fondo')), true);
+
+// ---------- Sincronización: combinación de documentos ----------
+const T = Date.now() - 60000; // marcas de tiempo realistas
+const mk = (id, date = '2026-12-01') => ({ id, date, start: '07:00', end: '19:00', typeId: 'D' });
+let m = mergeDocs({ shifts: [mk('a')], meta: { 's:a': T + 100 } }, {});
+eq('merge: turno local se conserva', m.shifts.length, 1);
+m = mergeDocs({ shifts: [{ ...mk('a'), start: '08:00' }], meta: { 's:a': T + 100 } }, { shifts: [{ ...mk('a'), start: '09:00' }], meta: { 's:a': T + 200 } });
+eq('merge: gana la edición más reciente', m.shifts[0].start, '09:00');
+m = mergeDocs({ deleted: { 's:a': T + 300 } }, { shifts: [mk('a')], meta: { 's:a': T + 200 } });
+eq('merge: borrado más reciente gana', m.shifts.length, 0);
+eq('merge: queda registro del borrado', m.deleted['s:a'], T + 300);
+m = mergeDocs({ shifts: [mk('a')], meta: { 's:a': T + 400 } }, { deleted: { 's:a': T + 300 } });
+eq('merge: edición posterior al borrado gana', m.shifts.length, 1);
+m = mergeDocs({ notes: { '2026-12-01': 'local' }, meta: { 'n:2026-12-01': T + 1 } }, { notes: { '2026-12-02': 'remota' }, meta: { 'n:2026-12-02': T + 1 } });
+eq('merge: notas de ambos lados', Object.keys(m.notes).length, 2);
+m = mergeDocs({ settings: { salario: 1 }, meta: { settings: T + 5 } }, { settings: { salario: 2 }, meta: { settings: T + 9 } });
+eq('merge: ajustes más recientes', m.settings.salario, 2);
+m = mergeDocs({ deleted: { 's:viejo': Date.now() - 200 * 864e5 } }, {});
+eq('merge: borrados de hace 200 días se descartan', Object.keys(m.deleted).length, 0);
+eq('canon: no depende del orden', canon({ a: 1, b: { c: 2, d: 3 } }), canon({ b: { d: 3, c: 2 }, a: 1 }));
+eq('merge: es simétrico', canon(mergeDocs({ shifts: [mk('a')], meta: { 's:a': T + 1 } }, { shifts: [mk('b')], meta: { 's:b': T + 2 } })),
+  canon(mergeDocs({ shifts: [mk('b')], meta: { 's:b': T + 2 } }, { shifts: [mk('a')], meta: { 's:a': T + 1 } })));
+
+// ---------- Sincronización: dos dispositivos contra un servidor simulado ----------
+let row = null;
+const realFetch = window.fetch;
+window.fetch = async (url, opt = {}) => {
+  const u = new URL(url); const method = opt.method || 'GET';
+  const res = (status, body) => ({ ok: status < 300, status, statusText: '', text: async () => (body === undefined ? '' : JSON.stringify(body)) });
+  if (u.pathname === '/rest/v1/user_data') {
+    if (method === 'GET') return res(200, row ? [{ doc: row.doc, version: row.version }] : []);
+    if (method === 'POST') { if (row) return res(409, { message: 'duplicate' }); row = { ...JSON.parse(opt.body) }; return res(201); }
+    if (method === 'PATCH') {
+      const v = +u.searchParams.get('version').replace('eq.', '');
+      if (!row || row.version !== v) return res(200, []);
+      Object.assign(row, JSON.parse(opt.body)); return res(200, [row]);
+    }
+  }
+  return res(404, { message: 'no encontrado' });
+};
+localStorage.setItem('mis-turnos-auth', JSON.stringify({ access_token: 'x', refresh_token: 'y', expires_at: Date.now() / 1000 + 9999, user: { id: 'u1', email: 'a@b.co' } }));
+const device = (doc) => { const d = { doc }; d.cloud = new Cloud({ url: 'https://demo.supabase.co', key: 'k', getDoc: () => d.doc, applyDoc: (x) => { d.doc = x; } }); return d; };
+const A = device({ shifts: [mk('s1')], notes: {}, meta: { 's:s1': T + 100 }, deleted: {} });
+const B = device({ shifts: [], notes: { '2026-12-05': 'cambio' }, meta: { 'n:2026-12-05': T + 150 }, deleted: {} });
+await A.cloud.sync();
+eq('nube: A sube su turno', row?.doc.shifts.length, 1);
+await B.cloud.sync();
+eq('nube: B recibe el turno de A', B.doc.shifts.length, 1);
+eq('nube: B conserva su nota', B.doc.notes['2026-12-05'], 'cambio');
+B.doc = { ...B.doc, shifts: [mk('s2', '2026-12-02')], meta: { ...B.doc.meta, 's:s2': T + 300 }, deleted: { 's:s1': T + 300 } };
+delete B.doc.meta['s:s1'];
+await B.cloud.sync();
+await A.cloud.sync();
+eq('nube: A ve el borrado de B', A.doc.shifts.some((x) => x.id === 's1'), false);
+eq('nube: A recibe el turno nuevo de B', A.doc.shifts.some((x) => x.id === 's2'), true);
+eq('nube: A recibe la nota de B', A.doc.notes['2026-12-05'], 'cambio');
+eq('nube: ambos dispositivos iguales', canon(mergeDocs(A.doc, {})), canon(mergeDocs(B.doc, {})));
+eq('nube: estado ok', A.cloud.status.state, 'ok');
+window.fetch = realFetch;
+localStorage.removeItem('mis-turnos-auth');
 
 out.unshift(fail ? `RESULTADO: ${fail} FALLAS` : 'RESULTADO: TODO OK');
 document.getElementById('out').textContent = out.join('\n');

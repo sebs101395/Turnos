@@ -383,7 +383,7 @@ function renderSettings() {
     <p class="small muted" id="remInfo">${remInfoText()}</p>
   </section>` : `<section class="card form">
     <h3>App para Android</h3>
-    <p class="small muted">La app instalable incluye recordatorios antes de cada turno. Los datos de la web no se pasan solos: usa «Exportar copia» aquí e «Importar copia» en la app.</p>
+    <p class="small muted">La app instalable incluye recordatorios antes de cada turno. ${cloud ? 'Inicia sesión con el mismo correo en la app y en la web, y tus datos se sincronizan solos.' : 'Los datos de la web no se pasan solos: usa «Exportar copia» aquí e «Importar copia» en la app.'}</p>
     <a class="btn" href="https://github.com/sebs101395/Turnos/releases/latest/download/MisTurnos.apk">⬇ Descargar APK</a>
   </section>`}
 

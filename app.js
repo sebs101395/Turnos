@@ -39,6 +39,9 @@ const Native = window.Native?.isNative ? window.Native : null;
 // Cuenta y sincronización (se crea al final si hay proyecto de Supabase configurado)
 let cloud = null;
 // Ajustes propios de cada dispositivo: no se sincronizan
+// Política de privacidad (Ley 1581 de 2012): la versión aceptada queda guardada con los datos
+const POLICY_URL = 'https://sebs101395.github.io/Turnos/privacidad.html';
+const POLICY_VERSION = '2026-12-02';
 const LOCAL_ONLY = ['tema', 'vista', 'recordatorio', 'avisoMin', 'nocheAntes', 'nocheHora'];
 
 // ---------- Estado ----------
@@ -50,6 +53,7 @@ function normalize(d) {
     notes: d.notes || {},
     meta: d.meta || {}, // marca de tiempo de cada elemento ('s:<id>', 'n:<fecha>', 'settings', 'types')
     deleted: d.deleted || {}, // elementos borrados y cuándo
+    consent: d.consent || null, // autorización de tratamiento de datos { at, version }
   };
 }
 function load() {
@@ -467,7 +471,8 @@ function renderSettings() {
     </div>
     <input type="file" id="restoreFile" accept="application/json,.json" hidden>
     <button class="btn danger" data-act="wipe">Borrar todos los datos</button>
-  </section>`;
+  </section>
+  <p class="small muted center"><a href="${POLICY_URL}" target="_blank" rel="noopener">Política de privacidad y tratamiento de datos</a></p>`;
 }
 
 // ---------- Cuenta y sincronización ----------
@@ -482,11 +487,15 @@ function renderAccount() {
       <button class="btn" data-act="logout">Cerrar sesión</button>
     </div>
     <button class="btn danger" data-act="delaccount">Eliminar mi cuenta y mis datos de la nube</button>
+    <p class="small muted"><a href="${POLICY_URL}" target="_blank" rel="noopener">Política de privacidad y tratamiento de datos</a></p>
   </section>`;
   }
   return `<section class="card form">
     <h3>Cuenta y sincronización</h3>
     <p class="small muted">Inicia sesión para guardar tus turnos en la nube y usarlos igual en la app y en la web. Los turnos que ya tienes en este dispositivo se suben automáticamente.</p>
+    <label class="check"><input type="checkbox" id="consent" ${data.consent ? 'checked' : ''}> <span>Acepto la <a href="${POLICY_URL}" target="_blank" rel="noopener">política de privacidad</a> y autorizo el tratamiento de mis datos personales (Ley 1581 de 2012).</span></label>
+    ${ui.google && !ui.authEmail ? `<button class="btn google" data-act="google">${GOOGLE_ICON} Continuar con Google</button>
+    <p class="small muted or">o con tu correo</p>` : ''}
     ${ui.authEmail
       ? `<p class="small">Enviamos un código a <b>${esc(ui.authEmail)}</b>. Si no llega en un minuto, revisa la carpeta de spam.</p>
       <label>Código<input id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label>
@@ -495,6 +504,21 @@ function renderAccount() {
       <button class="btn" data-act="sendcode">Enviar código</button>`}
     <p class="small warn" id="authMsg"></p>
   </section>`;
+}
+const GOOGLE_ICON = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.7l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
+const needConsent = () => {
+  if (data.consent) return false;
+  const m = $('#authMsg');
+  if (m) m.textContent = 'Para continuar, acepta la política de privacidad.';
+  return true;
+};
+/** Termina el inicio de sesión con Google cuando el navegador devuelve el código. */
+function finishGoogle(code, error) {
+  ui.view = 'set';
+  if (error) { render(); alert(`No se pudo iniciar sesión con Google: ${error}`); return; }
+  cloud.exchangeCode(code)
+    .then(() => { toast('Sesión iniciada'); render(); })
+    .catch((e) => { render(); alert(e.message); });
 }
 const ago = (t) => {
   const s = Math.round((Date.now() - t) / 1000);
@@ -514,7 +538,7 @@ function syncText() {
 function cloudDoc() {
   const settings = { ...data.settings };
   for (const k of LOCAL_ONLY) delete settings[k];
-  return { shifts: data.shifts, notes: data.notes, settings, types: data.types, meta: data.meta, deleted: data.deleted };
+  return { shifts: data.shifts, notes: data.notes, settings, types: data.types, consent: data.consent, meta: data.meta, deleted: data.deleted };
 }
 /** Aplica lo que llegó de la nube, conservando los ajustes propios del dispositivo. */
 function applyCloudDoc(doc) {
@@ -709,7 +733,18 @@ document.addEventListener('click', (e) => {
         save(); applyTheme(); render(); toast('Datos borrados');
       }
       break;
+    case 'google': {
+      if (needConsent()) break;
+      b.disabled = true;
+      const redirect = Native ? Native.authRedirect : location.origin + location.pathname;
+      cloud.googleAuthUrl(redirect)
+        .then((url) => (Native ? Native.openAuth(url) : location.assign(url)))
+        .catch((err) => { $('#authMsg').textContent = err.message; })
+        .finally(() => { b.disabled = false; });
+      break;
+    }
     case 'sendcode': {
+      if (needConsent()) break;
       const email = $('#authEmail').value.trim();
       if (!/^\S+@\S+\.\S+$/.test(email)) { $('#authMsg').textContent = 'Escribe un correo válido.'; break; }
       b.disabled = true;
@@ -767,6 +802,13 @@ document.addEventListener('change', async (e) => {
     toast('Guardado');
     return;
   }
+  if (el.id === 'consent') {
+    if (el.checked) { data.consent = { at: new Date().toISOString(), version: POLICY_VERSION }; touch('consent'); }
+    else { data.consent = null; tomb('consent'); }
+    save();
+    $('#authMsg').textContent = '';
+    return;
+  }
   if (el.id === 'restoreFile' && el.files[0]) {
     try {
       const d = JSON.parse(await el.files[0].text());
@@ -803,6 +845,16 @@ if (SUPABASE_URL && SUPABASE_KEY) {
   lastUser = cloud.user?.id || null;
   updateCloudUI();
   cloud.sync();
+  // ¿Está activo el inicio de sesión con Google en Supabase?
+  cloud.providers().then((p) => { ui.google = !!p.google; if (ui.view === 'set' && !cloud.user) render(); });
+  // Regreso desde Google en la web: ?code=... (o ?error=...)
+  const qp = new URLSearchParams(location.search);
+  if (qp.has('code') || qp.has('error')) {
+    history.replaceState(null, '', `${location.pathname}#set`);
+    finishGoogle(qp.get('code'), qp.has('error') ? qp.get('error_description') || qp.get('error') : null);
+  }
+  // Regreso desde Google en la app Android: co.misturnos.app://login?code=...
+  Native?.onAuthRedirect((u) => finishGoogle(u.searchParams.get('code'), u.searchParams.has('error') ? u.searchParams.get('error_description') || u.searchParams.get('error') : null));
   window.addEventListener('online', () => cloud.sync());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloud.sync(); });
   setInterval(() => { if (document.visibilityState === 'visible') cloud.sync(); }, 120000);

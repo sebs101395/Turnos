@@ -7,6 +7,7 @@ import { Preferences } from '@capacitor/preferences';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { Browser } from '@capacitor/browser';
 
 const CHANNEL = 'turnos';
 // Plugin propio (android/.../WidgetPlugin.java): redibuja el widget "Próximo turno"
@@ -38,6 +39,19 @@ window.Native = {
   setBars(darkTheme) {
     SystemBars.setStyle({ bar: SystemBarType.StatusBar, style: SystemBarsStyle.Dark }).catch(() => {});
     SystemBars.setStyle({ bar: SystemBarType.NavigationBar, style: darkTheme ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
+  },
+
+  // ---- Inicio de sesión con Google: se abre en el navegador y vuelve a la app por co.misturnos.app://login ----
+  authRedirect: 'co.misturnos.app://login',
+  async openAuth(url) {
+    await Browser.open({ url, windowName: '_self' });
+  },
+  onAuthRedirect(handler) {
+    App.addListener('appUrlOpen', ({ url }) => {
+      if (!url?.startsWith('co.misturnos.app://login')) return;
+      Browser.close().catch(() => {});
+      handler(new URL(url.replace('co.misturnos.app://', 'https://app/')));
+    });
   },
 
   // ---- Botón "atrás" de Android ----

@@ -280,3 +280,12 @@ h4 { margin: 16px 0 8px; font-size: .9rem; }
   opacity: 0; pointer-events: none; transition: .2s;
 }
 #toast.show { opacity: 1; transform: translateX(-50%); }
+
+/* Cuenta: enlaces, botón de Google */
+.card a, .center a { color: var(--brand); }
+.center { text-align: center; margin: 14px 6px; }
+.btn.google {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+  border-color: var(--line); color: var(--ink); background: var(--card); padding: 11px 14px;
+}
+.or { text-align: center; margin: 10px 0 6px; }

@@ -1,7 +1,7 @@
 // Service worker: guarda la app en caché para que funcione sin internet.
 // Sube el número de versión cada vez que publiques cambios.
-const CACHE = 'mis-turnos-v9';
-const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'calc.js', 'cloud.js', 'cloud-config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'mis-turnos-v10';
+const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'calc.js', 'cloud.js', 'cloud-config.js', 'privacidad.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

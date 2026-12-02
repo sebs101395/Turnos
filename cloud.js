@@ -7,6 +7,11 @@
 // gana el cambio más reciente. La columna version evita que dos dispositivos se pisen.
 
 const AUTH_KEY = 'mis-turnos-auth';
+const PKCE_KEY = 'mis-turnos-pkce';
+// Elementos "únicos" del documento (además de turnos y notas), combinados como un bloque cada uno
+const SINGLE_KEYS = ['settings', 'types', 'consent'];
+
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const TOMBSTONE_DAYS = 180; // los registros de borrado más viejos se descartan
 
 // ---------- Combinación de documentos ----------
@@ -16,8 +21,7 @@ function entries(doc) {
   const meta = doc.meta || {};
   for (const s of doc.shifts || []) m.set(`s:${s.id}`, { t: meta[`s:${s.id}`] || 0, v: s });
   for (const [d, txt] of Object.entries(doc.notes || {})) m.set(`n:${d}`, { t: meta[`n:${d}`] || 0, v: txt });
-  if (doc.settings) m.set('settings', { t: meta.settings || 0, v: doc.settings });
-  if (doc.types) m.set('types', { t: meta.types || 0, v: doc.types });
+  for (const k of SINGLE_KEYS) if (doc[k]) m.set(k, { t: meta[k] || 0, v: doc[k] });
   for (const [k, t] of Object.entries(doc.deleted || {})) {
     const cur = m.get(k);
     if (!cur || t >= cur.t) m.set(k, { t, v: null });
@@ -28,7 +32,7 @@ function entries(doc) {
 /** Combina dos documentos; ante un empate gana `a` (el local). */
 export function mergeDocs(a, b) {
   const ea = entries(a || {}), eb = entries(b || {});
-  const out = { shifts: [], notes: {}, settings: null, types: null, meta: {}, deleted: {} };
+  const out = { shifts: [], notes: {}, settings: null, types: null, consent: null, meta: {}, deleted: {} };
   const cutoff = Date.now() - TOMBSTONE_DAYS * 864e5;
   for (const k of new Set([...ea.keys(), ...eb.keys()])) {
     const x = ea.get(k), y = eb.get(k);
@@ -152,6 +156,36 @@ export class Cloud {
     this.onChange();
     await this.sync();
   }
+  /** Proveedores de inicio de sesión activos en Supabase (p. ej. { email: true, google: false }). */
+  async providers() {
+    if (this._providers) return this._providers;
+    try {
+      const r = await this.http('/auth/v1/settings', { auth: false });
+      this._providers = r?.external || {};
+    } catch { this._providers = {}; }
+    return this._providers;
+  }
+
+  /** URL para iniciar sesión con Google (flujo PKCE). Al volver, llamar a exchangeCode(code). */
+  async googleAuthUrl(redirectTo) {
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    localStorage.setItem(PKCE_KEY, verifier);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const challenge = b64url(new Uint8Array(digest));
+    const q = new URLSearchParams({ provider: 'google', redirect_to: redirectTo, code_challenge: challenge, code_challenge_method: 's256' });
+    return `${this.url}/auth/v1/authorize?${q}`;
+  }
+  async exchangeCode(code) {
+    const verifier = localStorage.getItem(PKCE_KEY);
+    if (!verifier) throw new Error('El inicio de sesión expiró. Vuelve a intentarlo.');
+    try {
+      const r = await this.http('/auth/v1/token?grant_type=pkce', { method: 'POST', auth: false, body: { auth_code: code, code_verifier: verifier } });
+      this.setSession(r);
+    } catch (e) { throw new Error(friendly(e)); } finally { localStorage.removeItem(PKCE_KEY); }
+    this.onChange();
+    await this.sync();
+  }
+
   async signOut() {
     try { await this.http('/auth/v1/logout', { method: 'POST' }); } catch {}
     this.clearSession();
